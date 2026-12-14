@@ -71,6 +71,108 @@ describe('AccountsSection — 新增', () => {
   })
 })
 
+describe('AccountsSection — 初始金額', () => {
+  it('填了初始金額 → POST 帶 initial_balance', async () => {
+    let body: Record<string, unknown> | null = null
+    server.use(
+      http.post('*/api/ledger/accounts/', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...body, id: 'new-1', balance: '50000.00' }, { status: 201 })
+      }),
+    )
+    const wrapper = await mountSection()
+    await wrapper.find('[data-test="account-new"]').trigger('click')
+    await wrapper.find('[data-test="account-name"]').setValue('台新')
+    await wrapper.find('[data-test="account-initial-balance"]').setValue('50000')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(body).toMatchObject({ name: '台新', initial_balance: '50000' })
+    expect(toastMessage.value).toContain('已儲存')
+  })
+
+  it('負數＋一位小數照送（信用卡欠款）', async () => {
+    let body: Record<string, unknown> | null = null
+    server.use(
+      http.post('*/api/ledger/accounts/', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...body, id: 'new-1', balance: '-5000.50' }, { status: 201 })
+      }),
+    )
+    const wrapper = await mountSection()
+    await wrapper.find('[data-test="account-new"]').trigger('click')
+    await wrapper.find('[data-test="account-name"]').setValue('信用卡A')
+    await wrapper.find('[data-test="account-initial-balance"]').setValue('-5000.5')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(body).toMatchObject({ initial_balance: '-5000.5' })
+  })
+
+  it('新增視窗有此欄；留空送出不帶 initial_balance（後端對空字串回 400）', async () => {
+    let body: Record<string, unknown> | null = null
+    server.use(
+      http.post('*/api/ledger/accounts/', async ({ request }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ ...body, id: 'new-1', balance: '0.00' }, { status: 201 })
+      }),
+    )
+    const wrapper = await mountSection()
+    await wrapper.find('[data-test="account-new"]').trigger('click')
+    expect(wrapper.find('[data-test="account-initial-balance"]').exists()).toBe(true)
+    await wrapper.find('[data-test="account-name"]').setValue('台新')
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(body).toMatchObject({ name: '台新' })
+    expect(body).not.toHaveProperty('initial_balance')
+  })
+
+  it.each(['1.234', 'abc'])('初始金額 %s 格式錯 → 顯示錯誤、不發請求', async (bad) => {
+    let posted = false
+    server.use(
+      http.post('*/api/ledger/accounts/', () => {
+        posted = true
+        return HttpResponse.json({}, { status: 201 })
+      }),
+    )
+    const wrapper = await mountSection()
+    await wrapper.find('[data-test="account-new"]').trigger('click')
+    await wrapper.find('[data-test="account-name"]').setValue('台新')
+    await wrapper.find('[data-test="account-initial-balance"]').setValue(bad)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+
+    expect(posted).toBe(false)
+    expect(wrapper.find('[data-test="account-error"]').text()).toContain('初始金額')
+  })
+
+  it('編輯視窗沒有此欄，先前取消的新增留下的值也不會隨 PATCH 送出', async () => {
+    let body: Record<string, unknown> | null = null
+    server.use(
+      http.patch('*/api/ledger/accounts/:id', async ({ request, params }) => {
+        body = (await request.json()) as Record<string, unknown>
+        return HttpResponse.json({ id: params.id, ...body })
+      }),
+    )
+    const wrapper = await mountSection()
+    // 新增視窗打了初始金額後取消：新增與編輯共用同一份 form，這個值還留在裡面
+    await wrapper.find('[data-test="account-new"]').trigger('click')
+    await wrapper.find('[data-test="account-initial-balance"]').setValue('999')
+    await wrapper
+      .findAll('button')
+      .find((b) => b.text() === '取消')!
+      .trigger('click')
+    await wrapper.findAll('[data-test="account-edit"]')[0]!.trigger('click')
+
+    expect(wrapper.find('[data-test="account-initial-balance"]').exists()).toBe(false)
+    await wrapper.find('form').trigger('submit')
+    await flushPromises()
+    expect(body).toMatchObject({ name: '現金' })
+    expect(body).not.toHaveProperty('initial_balance')
+  })
+})
+
 describe('AccountsSection — is_default 切換', () => {
   it('設非預設帳戶為預設 → PATCH 本筆；重抓後恰一預設', async () => {
     let patchedId: string | readonly string[] | undefined

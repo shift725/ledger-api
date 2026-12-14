@@ -441,6 +441,66 @@ class TestAccountViewSet:
         resp = auth_client.patch(f'{self.URL}{acc.id}/', {'name': '現金'})
         assert resp.status_code == 200
 
+    def test_create_with_initial_balance(self, auth_client, user):
+        resp = auth_client.post(
+            self.URL,
+            {'name': '台新', 'type': 'bank', 'initial_balance': '50000.00'},
+            format='json',
+        )
+        assert resp.status_code == 201
+        assert resp.data['balance'] == '50000.00'
+        assert 'initial_balance' not in resp.data  # 寫入專用，回應只看 balance
+        assert Account.objects.get(id=resp.data['id']).balance == Decimal('50000.00')
+        assert not Transaction.objects.filter(user=user).exists()  # 不產生交易
+
+    def test_initial_balance_not_counted_as_income(self, auth_client):
+        resp = auth_client.post(
+            self.URL,
+            {'name': '現金', 'type': 'cash', 'initial_balance': '1000.00'},
+            format='json',
+        )
+        assert resp.status_code == 201
+        # 收支統計只看交易 → 初始金額不算收入；餘額總覽與走勢讀 balance → 含初始金額
+        assert auth_client.get('/api/ledger/reports/summary/').data['income'] == '0.00'
+        assert auth_client.get('/api/ledger/reports/today/').data['income'] == '0.00'
+        assert auth_client.get('/api/ledger/reports/balance/').data['total_balance'] == '1000.00'
+        history = auth_client.get('/api/ledger/reports/balance-history/').data
+        entry = next(e for e in history if e['account_id'] == resp.data['id'])
+        assert entry['months'][-1]['balance'] == '1000.00'
+
+    def test_negative_initial_balance_allowed(self, auth_client):
+        # 信用卡開始記帳前已有欠款 → 起始餘額為負
+        resp = auth_client.post(
+            self.URL,
+            {'name': '信用卡', 'type': 'credit_card', 'initial_balance': '-5000.50'},
+            format='json',
+        )
+        assert resp.status_code == 201
+        assert resp.data['balance'] == '-5000.50'
+
+    @pytest.mark.parametrize('method', ['patch', 'put'])
+    def test_initial_balance_rejected_on_update(self, auth_client, user, method):
+        acc = Account.objects.create(
+            user=user, name='現金', type=Account.Type.CASH, balance=Decimal('100.00')
+        )
+        resp = getattr(auth_client, method)(
+            f'{self.URL}{acc.id}/',
+            {'name': '現金', 'type': 'cash', 'initial_balance': '999.00'},
+            format='json',
+        )
+        assert resp.status_code == 400  # 建立後能改的話，就成了直接改餘額的後門
+        assert 'initial_balance' in resp.data
+        acc.refresh_from_db()
+        assert acc.balance == Decimal('100.00')
+
+    @pytest.mark.parametrize('bad', ['1.234', 'abc', '12345678901.00'])
+    def test_invalid_initial_balance_returns_400(self, auth_client, bad):
+        resp = auth_client.post(
+            self.URL, {'name': '現金', 'type': 'cash', 'initial_balance': bad}, format='json'
+        )
+        assert resp.status_code == 400
+        assert 'initial_balance' in resp.data
+
 
 # --- Transaction：可讀關聯 + 關聯 queryset 收斂到本人（資安關鍵）---
 
@@ -1903,6 +1963,21 @@ class TestBalanceHistoryCache:
         after = auth_client.get(self.URL)
         entry = next(e for e in after.data if e['account_id'] == str(acc.id))
         assert entry['months'] == []  # 交易刪光 → 空 months（非舊快取）
+
+    def test_create_account_invalidates_cache(
+        self, auth_client, django_capture_on_commit_callbacks
+    ):
+        assert auth_client.get(self.URL).data == []  # 暖快取：尚無帳戶
+        with django_capture_on_commit_callbacks(execute=True):
+            resp = auth_client.post(
+                '/api/ledger/accounts/',
+                {'name': '台新', 'type': 'bank', 'initial_balance': '50000.00'},
+                format='json',
+            )
+        assert resp.status_code == 201
+        after = auth_client.get(self.URL)
+        entry = next(e for e in after.data if e['account_id'] == resp.data['id'])
+        assert entry['months'][-1]['balance'] == '50000.00'  # 新帳戶已反映（非舊快取的空清單）
 
 
 # --- 報表：儲蓄目標達成狀態（savings-goal-status/，月度／年度雙態）---

@@ -865,6 +865,11 @@ export interface components {
             /** Format: decimal */
             readonly balance: string;
             is_default?: boolean;
+            /**
+             * Format: decimal
+             * @description 開始記帳前帳戶裡已有的金額（信用卡欠款填負數）；成為起始餘額、不計入收支統計。只能在建立帳戶時設定。
+             */
+            initial_balance?: string;
         };
         /**
          * @description * `cash` - 現金
@@ -1054,6 +1059,11 @@ export interface components {
             /** Format: decimal */
             readonly balance?: string;
             is_default?: boolean;
+            /**
+             * Format: decimal
+             * @description 開始記帳前帳戶裡已有的金額（信用卡欠款填負數）；成為起始餘額、不計入收支統計。只能在建立帳戶時設定。
+             */
+            initial_balance?: string;
         };
         PatchedCategory: {
             /** Format: uuid */

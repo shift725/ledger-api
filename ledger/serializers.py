@@ -27,11 +27,29 @@ class UniqueNamePerUserMixin:
 
 
 class AccountSerializer(UniqueNamePerUserMixin, serializers.ModelSerializer):
-    # balance 唯讀：衍生快取，由交易維護、不接受 client 直接寫入。
+    # balance 唯讀：建立後只由交易維護。initial_balance 是唯一能決定起始餘額的入口——開始記帳前
+    # 帳戶裡已有的錢直接成為起始餘額、不記成交易，所以不會被算進任何收支統計。
+    initial_balance = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        source='balance',
+        write_only=True,
+        required=False,
+        help_text='開始記帳前帳戶裡已有的金額（信用卡欠款填負數）；成為起始餘額、不計入收支統計。'
+        '只能在建立帳戶時設定。',
+    )
+
     class Meta:
         model = Account
-        fields = ['id', 'name', 'type', 'balance', 'is_default']
+        fields = ['id', 'name', 'type', 'balance', 'is_default', 'initial_balance']
         read_only_fields = ['id', 'balance']
+
+    def validate_initial_balance(self, value):
+        # 建立後一律拒收：否則它就成了直接改餘額的後門。
+        # 回 400 而非靜默忽略，client 才不會以為改成功。
+        if self.instance is not None:
+            raise serializers.ValidationError('初始金額只能在建立帳戶時設定')
+        return value
 
 
 class CategorySerializer(UniqueNamePerUserMixin, serializers.ModelSerializer):

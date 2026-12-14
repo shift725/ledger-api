@@ -24,13 +24,18 @@ const deleteDialog = ref<HTMLDialogElement | null>(null)
 const editingId = ref<string | null>(null) // null＝新增，否則＝編輯該 id
 const pendingDeleteId = ref<string | null>(null)
 const formError = ref('')
-const form = reactive<AccountWrite>({ name: '', type: 'cash', is_default: false })
+const form = reactive<AccountWrite>({
+  name: '',
+  type: 'cash',
+  is_default: false,
+  initial_balance: '',
+})
 
 onMounted(() => reference.ensure())
 
 function openCreate() {
   editingId.value = null
-  Object.assign(form, { name: '', type: 'cash', is_default: false })
+  Object.assign(form, { name: '', type: 'cash', is_default: false, initial_balance: '' })
   formError.value = ''
   dialog.value?.showModal()
 }
@@ -42,9 +47,22 @@ function openEdit(acc: Account) {
   dialog.value?.showModal()
 }
 
+// 初始金額可為負數（信用卡欠款），其他金額欄位只收正數，所以不共用它們的 AMOUNT_RE。
+const INITIAL_BALANCE_RE = /^-?\d+(\.\d{1,2})?$/
+
 async function doSubmit() {
   formError.value = ''
-  const body = { ...form } as unknown as Account
+  const { initial_balance, ...rest } = form
+  const creating = !editingId.value
+  if (creating && initial_balance && !INITIAL_BALANCE_RE.test(initial_balance)) {
+    formError.value = '初始金額需為數字（可為負數，至多兩位小數）'
+    return
+  }
+  // 初始金額只在新增時送；留空不送（後端預設 0，送空字串會 400）。編輯一律不送：新增與編輯
+  // 共用 form，取消的新增可能留下值，而後端對編輯帶此欄回 400。
+  const body = (creating && initial_balance
+    ? { ...rest, initial_balance }
+    : rest) as unknown as Account
   const { error } = editingId.value
     ? await api.PATCH('/api/ledger/accounts/{id}/', {
         params: { path: { id: editingId.value } },
@@ -178,6 +196,22 @@ async function confirmDelete() {
             </option>
           </select>
         </label>
+        <div v-if="!editingId" class="flex flex-col gap-1">
+          <label class="flex flex-col gap-1">
+            <span class="text-ink-2 text-sm">初始金額（選填）</span>
+            <!-- 不用 inputmode="decimal"：iOS 的數字鍵盤沒有負號，信用卡欠款會打不出來 -->
+            <input
+              v-model.trim="form.initial_balance"
+              data-test="account-initial-balance"
+              placeholder="0"
+              aria-describedby="account-initial-balance-hint"
+              class="border-hairline rounded-lg border px-3 py-2"
+            />
+          </label>
+          <p id="account-initial-balance-hint" class="text-ink-2 text-xs">
+            開始記帳前帳戶裡已有的錢，不算收入；信用卡欠款填負數。建立後無法修改。
+          </p>
+        </div>
         <label class="flex items-center gap-2">
           <input v-model="form.is_default" type="checkbox" data-test="account-default" />
           <span class="text-ink-2 text-sm">設為預設帳戶</span>
