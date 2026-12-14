@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Ledger API
-  version: 1.1.0
+  version: 1.2.0
   description: 記帳 REST API：JWT 認證、帳戶／分類／標籤／交易／儲蓄目標 CRUD 與報表聚合。
 paths:
   /api/auth/login/:
@@ -1742,6 +1742,12 @@ components:
           readOnly: true
         is_default:
           type: boolean
+        initial_balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+          writeOnly: true
+          description: 開始記帳前帳戶裡已有的金額（信用卡欠款填負數）；成為起始餘額、不計入收支統計。只能在建立帳戶時設定。
       required:
       - balance
       - id
@@ -2117,6 +2123,12 @@ components:
           readOnly: true
         is_default:
           type: boolean
+        initial_balance:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,2})?$
+          writeOnly: true
+          description: 開始記帳前帳戶裡已有的金額（信用卡欠款填負數）；成為起始餘額、不計入收支統計。只能在建立帳戶時設定。
     PatchedCategory:
       type: object
       properties:

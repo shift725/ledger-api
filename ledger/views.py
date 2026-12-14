@@ -69,6 +69,10 @@ class AccountViewSet(OwnedModelViewSet):
         with transaction.atomic():
             self._demote_existing_default(serializer)
             serializer.save(user=self.request.user)
+            # 新帳戶（含初始金額）要立刻出現在餘額走勢：失效快取，同交易寫入只在 commit 後清。
+            # 刪除與改名不失效，靠快取 TTL 自然過期。
+            user_id = self.request.user.id
+            transaction.on_commit(lambda: reports.invalidate_balance_history(user_id))
 
     def perform_update(self, serializer):
         with transaction.atomic():
